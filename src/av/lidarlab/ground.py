@@ -108,8 +108,40 @@ def ransac_ground(xyz, iters: int = 100, dist: float = 0.15, seed=1, max_range: 
     Returns:
         dict ``{normal [a, b, c], d, inliers (count of best RANSAC plane), candidates (m), height (n,) float32}``.
     """
-    # TODO 2: write your code here (see README).
-    raise NotImplementedError("TODO 2")
+    pd = np.asarray(xyz, dtype=np.float32).reshape(-1, 3).astype(np.float64)
+    near = pd[pd[:, 0] ** 2 + pd[:, 1] ** 2 <= max_range ** 2]
+    cand = near[::max(1, len(near) // sample)]
+    m = len(cand)
+    rng = np.random.default_rng(seed)
+    best, best_count = None, -1
+    for _ in range(iters if m >= 3 else 0):
+        p0, p1, p2 = cand[rng.choice(m, 3, replace=False)]
+        normal = np.cross(p1 - p0, p2 - p0)
+        length = np.linalg.norm(normal)
+        if length < 1e-9:
+            continue
+        normal /= length
+        if normal[2] < 0:
+            normal = -normal
+        if normal[2] < min_normal_z:
+            continue
+        d = -normal @ p0
+        count = int(np.count_nonzero(np.abs(cand @ normal + d) <= dist))
+        if count > best_count:
+            best, best_count = (normal, d), count
+    if best is None:
+        best = (np.array([0.0, 0.0, 1.0]), -float(np.percentile(cand[:, 2], 5)) if m else 0.0)
+        best_count = 0
+    normal, d = best
+    inliers = cand[np.abs(cand @ normal + d) <= dist]
+    if len(inliers) >= 3:
+        A = np.c_[inliers[:, :2], np.ones(len(inliers))]
+        (p, q, r), *_ = np.linalg.lstsq(A, inliers[:, 2], rcond=None)
+        length = math.sqrt(p * p + q * q + 1)
+        if 1 / length >= min_normal_z:
+            normal, d = np.array([-p, -q, 1.0]) / length, -r / length
+    height = (pd @ normal + d).astype(np.float32)
+    return {"normal": [float(v) for v in normal], "d": float(d), "inliers": best_count, "candidates": m, "height": height}
 
 
 def plane_z(g, x, y):
